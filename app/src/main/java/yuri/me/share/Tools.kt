@@ -15,7 +15,7 @@ fun Context.pingText() = TextView(this).apply { textSize = 11f; setTextColor(Col
 // A ball that tucks half into the side when idle
 class Bubble(c: Context, items: List<Pair<String, () -> Unit>>, private val pos: () -> Pair<Float, Float>,
              private val move: (Float, Float) -> Unit, private val wide: () -> Int) : LinearLayout(c) {
-  private val menu = LinearLayout(c).apply { orientation = 1; visibility = GONE }
+  private val menu = GridLayout(c).apply { columnCount = 2; visibility = GONE }
   private val tuck = Runnable {
     val (x, y) = pos(); val half = c.dp(26).toFloat()
     move(if (x + half < wide() / 2) -half else wide() - half, y); alpha = 0.45f
@@ -31,7 +31,12 @@ class Bubble(c: Context, items: List<Pair<String, () -> Unit>>, private val pos:
         1, 3 -> {
           if (!dragged) {
             menu.visibility = if (menu.visibility == GONE) VISIBLE else GONE
-            if (menu.visibility == VISIBLE) { val (x, y) = pos(); move(x.coerceAtMost((wide() - c.dp(180)).toFloat()), y) }
+            if (menu.visibility == VISIBLE) {
+              // keep the whole menu on screen
+              val (x, y) = pos()
+              val tall = c.dp(60 + 56 * ((items.size + 1) / 2))
+              move(x.coerceIn(0f, maxOf(0, wide() - c.dp(296)).toFloat()), y.coerceIn(0f, maxOf(0, c.resources.displayMetrics.heightPixels - tall).toFloat()))
+            }
           }
           rest()
         }
@@ -39,8 +44,11 @@ class Bubble(c: Context, items: List<Pair<String, () -> Unit>>, private val pos:
       true
     }
     addView(ball, c.dp(52), c.dp(52))
-    items.forEach { (n, run) -> menu.addView(c.pill(n, 0xEE1A1018.toInt()) { menu.visibility = GONE; rest(); run() }, c.dp(180), -2) }
-    addView(menu)
+    items.forEach { (n, run) -> val key = c.pill(n, 0xEE1A1018.toInt()) { menu.visibility = GONE; rest(); run() }
+      key.textSize = 14f; key.maxLines = 1; key.setPadding(c.dp(4), c.dp(14), c.dp(4), c.dp(14))
+      menu.addView(key, GridLayout.LayoutParams().apply { width = c.dp(144); setMargins(c.dp(2), c.dp(2), c.dp(2), c.dp(2)) })
+    }
+    addView(menu, -2, -2)
     rest()
   }
   private fun wake() { alpha = 1f; val (x, y) = pos(); move(x.coerceIn(0f, maxOf(0, wide() - context.dp(52)).toFloat()), y) }
@@ -98,7 +106,7 @@ class DoodleView(c: Context) : View(c) {
 fun Context.doodleBar(clear: () -> Unit, done: () -> Unit) = LinearLayout(this).apply {
   orientation = 1
   fun row() = LinearLayout(context).apply { gravity = 17 }.also { addView(it, -1, -2) }
-  fun LinearLayout.key(t: String, color: Int = NOIR, tap: () -> Unit) = addView(context.pill(t, color, tap), LinearLayout.LayoutParams(0, -2, 1f))
+  fun LinearLayout.key(t: String, color: Int = NOIR, tap: () -> Unit) = addView(context.pill(t, color, tap).apply { textSize = 13f; maxLines = 1; setPadding(0, context.dp(14), 0, context.dp(14)) }, LinearLayout.LayoutParams(0, -2, 1f))
   row().apply { Pen.colors.forEachIndexed { i, col -> key("", col) { Pen.color = i } }; key("Eraser") { Pen.color = 4 } }
   row().apply {
     key("Thin") { Pen.width = maxOf(0.004f, Pen.width / 1.5f) }; key("Thick") { Pen.width = minOf(0.06f, Pen.width * 1.5f) }
