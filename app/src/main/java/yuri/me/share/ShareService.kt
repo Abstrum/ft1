@@ -79,7 +79,10 @@ class ShareService : Service() {
     val channel = pc.createDataChannel("touch", DataChannel.Init())
     channel.registerObserver(object : DataChannel.Observer {
       override fun onBufferedAmountChange(l: Long) {}
-      override fun onStateChange() { if (channel.state() == DataChannel.State.CLOSED) main.post { gone() } }
+      override fun onStateChange() {
+        if (channel.state() == DataChannel.State.CLOSED) main.post { gone() }
+        if (channel.state() == DataChannel.State.OPEN) main.post { Chat.publish() }
+      }
       override fun onMessage(b: DataChannel.Buffer) {
         val d: ByteBuffer = b.data
         val type = d.get().toInt()
@@ -99,6 +102,7 @@ class ShareService : Service() {
     Chat.send = { channel.send(DataChannel.Buffer(chatPacket(it), true)) }
     fun tick() { peer?.ping { ms -> main.post { ControlService.instance?.ping("$ms ms") } }; main.postDelayed({ tick() }, 2000) }
     tick()
+    Chat.status = { channel.send(DataChannel.Buffer(ByteBuffer.wrap(byteArrayOf(11, it.toByte())), true)) }
     signal = Signal(code)
     signal!!.listen { msg -> main.post {
       if (msg == "hi" && !offered) {

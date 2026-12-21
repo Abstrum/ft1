@@ -70,26 +70,27 @@ class ControlService : AccessibilityService() {
     val p = d.layoutParams as WindowManager.LayoutParams
     val open = doodleTools
     if (open != null) {
-      d.apply(0, 4, 0, 0f, 0f, 0f); wm().removeView(open); extras.remove(open); doodleTools = null; p.flags = p.flags or 16
+      d.apply(0, 4, 0, 0f, 0f, 0f); wm().removeView(open); extras.remove(open); doodleTools = null; p.flags = p.flags or 16; Chat.doodling = false
     } else {
       p.flags = p.flags and 16.inv(); d.apply(0, 3, 0, 0f, 0f, 0f)
       val bar = doodleBar({ d.apply(0, 2, 0, 0f, 0f, 0f) }, { toggleDoodle() })
-      overlay(bar, params(-1, -2, 8).apply { gravity = 80 }); doodleTools = bar
+      overlay(bar, params(-1, -2, 8).apply { gravity = 80 }); doodleTools = bar; Chat.doodling = true
     }
     wm().updateViewLayout(d, p)
   }
   fun draw(op: Int, color: Int, width: Float, x: Float, y: Float) { doodle?.apply(1, op, color, width, x, y) }
   fun ping(s: String) { pingView?.text = s }
 
-  private fun hideStop() { extras.forEach { wm().removeView(it) }; extras.clear(); doodle = null; doodleTools = null; pingView = null
+  private fun hideStop() { extras.forEach { wm().removeView(it) }; extras.clear(); Chat.doodling = false; doodle = null; doodleTools = null; pingView = null
     stopButton = null }
   override fun onDestroy() { hideStop(); instance = null; super.onDestroy() }
 
   // 0 down, 1 move, 2 up, 3 back, 4 home, 5 recents, 6 screenshot
   fun handle(type: Int, x: Float, y: Float) {
+    // controller's touch and nav keys are paused while the sharer is in chat or doodle
+    if (type <= 5 && Chat.busy != 0) { queue.clear(); return }
     when (type) {
       0, 1, 2 -> {
-        if (doodleTools != null) return // the controller must not draw on the sharer's canvas
         if (type == 1 && queue.lastOrNull()?.first == 1) queue.removeLast()
         queue.addLast(Triple(type, x, y)); next()
       }

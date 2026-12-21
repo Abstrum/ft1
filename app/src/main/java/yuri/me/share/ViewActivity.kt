@@ -20,6 +20,7 @@ class ViewActivity : Activity() {
 
   override fun onCreate(b: Bundle?) {
     super.onCreate(b)
+    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     val root = FrameLayout(this).apply { setBackgroundColor(NOIR) }
     video = SurfaceViewRenderer(this)
@@ -65,7 +66,7 @@ class ViewActivity : Activity() {
     val w = (vw * k).toInt(); val h = (vh * k).toInt()
     if (video.layoutParams.width != w || video.layoutParams.height != h) video.layoutParams = FrameLayout.LayoutParams(w, h, 17)
   }
-  @Suppress("DEPRECATION") private fun bars() { window.decorView.systemUiVisibility = if (full) 5894 else 0 }
+  @Suppress("DEPRECATION") private fun bars() { window.decorView.systemUiVisibility = if (full && chat == null) 5894 else 0 }
   override fun onWindowFocusChanged(f: Boolean) { super.onWindowFocusChanged(f); if (f) bars() }
 
   private fun toggleDoodle() {
@@ -93,11 +94,38 @@ class ViewActivity : Activity() {
     b.floatAway { screen.removeView(b) }
   }
 
+  private var cover: TextView? = null
+  private fun sharerBusy(state: Int) {
+    cover?.let { screen.removeView(it) }; cover = null
+    if (state == 0) return
+    val t = TextView(this).apply {
+      text = if (state == 1) "In chat tab right now" else "Doodling right now. Your touch is paused."
+      setTextColor(-1); textSize = if (state == 1) 22f else 14f
+      gravity = if (state == 1) 17 else 49; setPadding(0, dp(40), 0, 0)
+      if (state == 1) setBackgroundColor(NOIR) else setShadowLayer(6f, 0f, 0f, NOIR)
+    }
+    screen.addView(t, 1, FrameLayout.LayoutParams(-1, -1)); cover = t
+  }
+
+  // Full screen chat, laid out like the sharer's
   private fun toggleChat() {
     val open = chat
-    if (open != null) { screen.removeView(open); chat = null; return }
-    val p = Chat.panel(this).apply { setBackgroundColor(NOIR) }
-    screen.addView(p, FrameLayout.LayoutParams(-1, screen.height * 3 / 5, 80)); chat = p
+    if (open != null) {
+      getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(open.windowToken, 0)
+      screen.removeView(open); chat = null; bars(); return
+    }
+    val p = LinearLayout(this).apply {
+      orientation = 1; isClickable = true; setPadding(dp(20), dp(32), dp(20), dp(12))
+      background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(NOIR, RED))
+    }
+    p.addView(TextView(this).apply { text = "Yurime"; textSize = 32f; setTextColor(-1) })
+    p.addView(Chat.panel(this), LinearLayout.LayoutParams(-1, 0, 1f))
+    val tabs = LinearLayout(this)
+    tabs.addView(pill("Screen", NOIR) { toggleChat() }, LinearLayout.LayoutParams(0, -2, 1f))
+    tabs.addView(pill("Chat") {}, LinearLayout.LayoutParams(0, -2, 1f))
+    p.addView(tabs, -1, -2)
+    screen.addView(p, FrameLayout.LayoutParams(-1, -1)); chat = p
+    bars() // system bars back on so the keyboard pushes the chat up
   }
 
   private fun end(why: String) { if (!isFinishing) { Toast.makeText(this, why, 1).show(); finish() } }
@@ -116,7 +144,9 @@ class ViewActivity : Activity() {
           override fun onStateChange() { if (d.state() == DataChannel.State.CLOSED) runOnUiThread { end("Session ended") } }
           override fun onMessage(b: DataChannel.Buffer) {
             val data = b.data
-            if (data.get().toInt() != 7) return
+            val type = data.get().toInt()
+            if (type == 11) { val state = data.get().toInt(); runOnUiThread { sharerBusy(state) }; return }
+            if (type != 7) return
             val s = Charsets.UTF_8.decode(data).toString()
             runOnUiThread { Chat.receive(s) { popUp(it) } }
           }

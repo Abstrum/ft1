@@ -49,6 +49,7 @@ class MainActivity : Activity() {
     // chat stays private: it shows here but is black in the shared video
     val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
     if (!sharing && ShareService.running) window.addFlags(secure) else window.clearFlags(secure)
+    Chat.chatOpen = !sharing && ShareService.running
     setContentView(root)
     if (sharing) sharePane() else if (ShareService.running) body.addView(Chat.panel(this), -1, -1) else controlPane()
   }
@@ -96,6 +97,7 @@ class MainActivity : Activity() {
   }
 
   override fun onResume() { super.onResume(); if (::body.isInitialized) show() }
+  override fun onPause() { Chat.chatOpen = false; super.onPause() }
   override fun onDestroy() {
     if (isFinishing && !ShareService.running) ControlService.instance?.disableSelf()
     super.onDestroy()
