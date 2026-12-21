@@ -1,0 +1,114 @@
+package yuri.me.share
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.ContentValues
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.os.Build
+import android.provider.MediaStore
+import android.view.Display
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.widget.Toast
+
+class ControlService : AccessibilityService() {
+  companion object { var instance: ControlService? = null }
+  private var stopButton: android.view.View? = null
+  private var params: WindowManager.LayoutParams? = null
+  private var stroke: GestureDescription.StrokeDescription? = null
+  private var lastX = 0f; private var lastY = 0f
+  private val queue = ArrayDeque<Triple<Int, Float, Float>>()
+  private var busy = false
+
+  override fun onServiceConnected() { instance = this }
+  override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+  override fun onInterrupt() {}
+  override fun onUnbind(i: Intent?): Boolean { hideStop(); instance = null; return false }
+
+  fun showStop() {
+    hideStop()
+    stopButton = pill("Stop sharing") { stopService(Intent(this, ShareService::class.java)) }
+    val p = WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 8, -3)
+    p.gravity = 8388661; p.y = dp(80); params = p
+    getSystemService(WindowManager::class.java).addView(stopButton, p)
+  }
+  private fun hideStop() { stopButton?.let { getSystemService(WindowManager::class.java).removeView(it) }; stopButton = null }
+  override fun onDestroy() { hideStop(); instance = null; super.onDestroy() }
+
+  // 0 down, 1 move, 2 up, 3 back, 4 home, 5 recents, 6 screenshot
+  fun handle(type: Int, x: Float, y: Float) {
+    when (type) {
+      0, 1, 2 -> {
+        if (type == 1 && queue.lastOrNull()?.first == 1) queue.removeLast()
+        queue.addLast(Triple(type, x, y)); next()
+      }
+      3 -> performGlobalAction(GLOBAL_ACTION_BACK)
+      4 -> performGlobalAction(GLOBAL_ACTION_HOME)
+      5 -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+      6 -> screenshot()
+      8 -> rotate()
+    }
+  }
+
+  // An overlay that asks for an orientation makes the whole screen follow it
+  private fun rotate() {
+    val v = stopButton ?: return; val p = params ?: return
+    p.screenOrientation = if (resources.configuration.orientation == 1) 0 else 1
+    getSystemService(WindowManager::class.java).updateViewLayout(v, p)
+  }
+
+  fun popUp(s: String) {
+    val wm = getSystemService(WindowManager::class.java)
+    val b = bubble(s)
+    val box = android.widget.FrameLayout(this)
+    box.addView(b, android.widget.FrameLayout.LayoutParams(-2, -2, 85))
+    val p = WindowManager.LayoutParams(dp(240), dp(280), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 8 or 16, -3)
+    p.gravity = 8388693; p.x = dp(12); p.y = dp(24)
+    wm.addView(box, p)
+    b.floatAway { if (box.isAttachedToWindow) wm.removeView(box) }
+  }
+
+  // Continued strokes let drags follow the finger live
+  private fun next() {
+    if (busy) return
+    val (type, fx, fy) = queue.removeFirstOrNull() ?: return
+    val m = resources.displayMetrics
+    val size = android.graphics.Point()
+    @Suppress("DEPRECATION") getSystemService(WindowManager::class.java).defaultDisplay.getRealSize(size)
+    val x = (fx.coerceIn(0f, 1f) * (size.x - 1)); val y = (fy.coerceIn(0f, 1f) * (size.y - 1))
+    val path = Path()
+    val more = type != 2
+    val prev = stroke
+    val s = if (type == 0 || prev == null) {
+      path.moveTo(x, y); GestureDescription.StrokeDescription(path, 0, 10, more)
+    } else {
+      path.moveTo(lastX, lastY); path.lineTo(x, y); prev.continueStroke(path, 0, 10, more)
+    }
+    stroke = if (more) s else null; lastX = x; lastY = y; busy = true
+    val sent = dispatchGesture(GestureDescription.Builder().addStroke(s).build(), object : GestureResultCallback() {
+      override fun onCompleted(g: GestureDescription?) { busy = false; next() }
+      override fun onCancelled(g: GestureDescription?) { busy = false; stroke = null; next() }
+    }, null)
+    if (!sent) { busy = false; stroke = null }
+  }
+
+  private fun screenshot() {
+    if (Build.VERSION.SDK_INT < 30) return toast("Screenshots need Android 11+")
+    takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+      override fun onSuccess(r: ScreenshotResult) {
+        val bmp = Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace) ?: return
+        val v = ContentValues().apply {
+          put(MediaStore.Images.Media.DISPLAY_NAME, "yurime_${System.currentTimeMillis()}.png")
+          put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+          put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Yurime")
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return
+        contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        r.hardwareBuffer.close(); toast("Screenshot saved")
+      }
+      override fun onFailure(code: Int) = toast("Screenshot failed")
+    })
+  }
+  private fun toast(s: String) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show() }
+}

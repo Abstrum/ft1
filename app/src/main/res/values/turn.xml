@@ -1,0 +1,6 @@
+<resources>
+  <!-- Fill in from a TURN provider. Needed when mobile networks block a direct link. -->
+  <string name="turn_url"></string>
+  <string name="turn_user"></string>
+  <string name="turn_pass"></string>
+</resources>

@@ -1,0 +1,19 @@
+plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+// build 1 = 1.0.0; patch 0-10, minor 0-100, major 1-100
+def run = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int
+def n = run - 1
+def ver = "${1 + n.intdiv(1111)}.${n.intdiv(11) % 101}.${n % 11}"
+def key = new Properties(); rootProject.file('signing/key.properties').withInputStream { key.load(it) }
+dependencies { implementation 'io.getstream:stream-webrtc-android:1.1.1' }
+android {
+  namespace 'yuri.me.share'
+  compileSdk 34
+  defaultConfig { applicationId 'yuri.me.share'; minSdk 26; targetSdk 34; versionCode run; versionName ver }
+  signingConfigs { main {
+    storeFile rootProject.file('signing/yurime.p12'); storeType 'pkcs12'
+    storePassword key.storePassword; keyAlias 'yurime'; keyPassword key.storePassword
+  } }
+  buildTypes { debug { signingConfig signingConfigs.main }; release { signingConfig signingConfigs.main } }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+  kotlinOptions { jvmTarget = '17' }
+}
