@@ -69,7 +69,8 @@ class ViewActivity : Activity() {
   override fun onWindowFocusChanged(f: Boolean) { super.onWindowFocusChanged(f); if (f) bars() }
 
   private fun toggleDoodle() {
-    doodling?.let { screen.removeView(it); doodling = null; return }
+    doodling?.let { raw(Pen.packet(4)); screen.removeView(it); doodling = null; return }
+    raw(Pen.packet(3))
     val bar = doodleBar({ raw(Pen.packet(2)) }, { toggleDoodle() })
     screen.addView(bar, FrameLayout.LayoutParams(-1, -2, 80)); doodling = bar
   }

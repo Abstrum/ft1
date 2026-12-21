@@ -32,16 +32,20 @@ class ControlService : AccessibilityService() {
 
   fun showStop() {
     hideStop()
-    stopButton = pill("Stop sharing") { stopService(Intent(this, ShareService::class.java)) }
-    val p = WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 8, -3)
-    p.gravity = 8388661; p.y = dp(80); params = p
-    getSystemService(WindowManager::class.java).addView(stopButton, p)
+    val p = params(-2, -2, 8 or 512).apply { x = realSize().x - dp(60); y = dp(80) }; params = p
+    lateinit var stop: Bubble
+    stop = Bubble(this, listOf("Stop sharing" to { stopService(Intent(this, ShareService::class.java)); Unit }),
+      { p.x.toFloat() to p.y.toFloat() },
+      { x, y -> p.x = x.toInt(); p.y = y.toInt(); if (stop.isAttachedToWindow) wm().updateViewLayout(stop, p) },
+      { realSize().x }, "\u25A0")
+    stopButton = stop
     val d = DoodleView(this); doodle = d
     overlay(d, params(-1, -1, 8 or 16 or 256 or 512))
+    overlay(stop, p)
     val at = params(-2, -2, 8 or 512).apply { x = 0; y = dp(150) }
     lateinit var ball: Bubble
     ball = Bubble(this, listOf("Chat" to { openChat() }, "Doodle" to { toggleDoodle() },
-      "Screenshot" to { screenshot() }, "Rotate screen" to { rotate() }),
+      "Screenshot" to { cleanShot() }, "Rotate screen" to { rotate() }),
       { at.x.toFloat() to at.y.toFloat() },
       { x, y -> at.x = x.toInt(); at.y = y.toInt(); if (ball.isAttachedToWindow) wm().updateViewLayout(ball, at) },
       { realSize().x })
@@ -54,7 +58,10 @@ class ControlService : AccessibilityService() {
     gravity = 8388659
     if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = 1
   }
-  private fun overlay(v: android.view.View, p: WindowManager.LayoutParams) { wm().addView(v, p); extras.add(v) }
+  private fun overlay(v: android.view.View, p: WindowManager.LayoutParams) {
+    if (v !is DoodleView && v !== pingView) p.flags = p.flags or 8192
+    wm().addView(v, p); extras.add(v)
+  }
   private fun openChat() = startActivity(Intent(this, MainActivity::class.java).putExtra("chat", true)
     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
 
@@ -63,9 +70,9 @@ class ControlService : AccessibilityService() {
     val p = d.layoutParams as WindowManager.LayoutParams
     val open = doodleTools
     if (open != null) {
-      wm().removeView(open); extras.remove(open); doodleTools = null; p.flags = p.flags or 16
+      d.apply(0, 4, 0, 0f, 0f, 0f); wm().removeView(open); extras.remove(open); doodleTools = null; p.flags = p.flags or 16
     } else {
-      p.flags = p.flags and 16.inv()
+      p.flags = p.flags and 16.inv(); d.apply(0, 3, 0, 0f, 0f, 0f)
       val bar = doodleBar({ d.apply(0, 2, 0, 0f, 0f, 0f) }, { toggleDoodle() })
       overlay(bar, params(-1, -2, 8).apply { gravity = 80 }); doodleTools = bar
     }
@@ -75,20 +82,21 @@ class ControlService : AccessibilityService() {
   fun ping(s: String) { pingView?.text = s }
 
   private fun hideStop() { extras.forEach { wm().removeView(it) }; extras.clear(); doodle = null; doodleTools = null; pingView = null
-    stopButton?.let { getSystemService(WindowManager::class.java).removeView(it) }; stopButton = null }
+    stopButton = null }
   override fun onDestroy() { hideStop(); instance = null; super.onDestroy() }
 
   // 0 down, 1 move, 2 up, 3 back, 4 home, 5 recents, 6 screenshot
   fun handle(type: Int, x: Float, y: Float) {
     when (type) {
       0, 1, 2 -> {
+        if (doodleTools != null) return // the controller must not draw on the sharer's canvas
         if (type == 1 && queue.lastOrNull()?.first == 1) queue.removeLast()
         queue.addLast(Triple(type, x, y)); next()
       }
       3 -> performGlobalAction(GLOBAL_ACTION_BACK)
       4 -> performGlobalAction(GLOBAL_ACTION_HOME)
       5 -> performGlobalAction(GLOBAL_ACTION_RECENTS)
-      6 -> screenshot()
+      6 -> cleanShot()
       8 -> rotate()
     }
   }
@@ -105,7 +113,7 @@ class ControlService : AccessibilityService() {
     val b = bubble(s)
     val box = android.widget.FrameLayout(this)
     box.addView(b, android.widget.FrameLayout.LayoutParams(-2, -2, 85))
-    val p = WindowManager.LayoutParams(dp(320), dp(340), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 8 or 16, -3)
+    val p = WindowManager.LayoutParams(dp(320), dp(340), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 8 or 16 or 8192, -3)
     p.gravity = 8388693; p.x = dp(12); p.y = dp(24)
     wm.addView(box, p)
     b.floatAway { if (box.isAttachedToWindow) wm.removeView(box) }
@@ -133,6 +141,15 @@ class ControlService : AccessibilityService() {
       override fun onCancelled(g: GestureDescription?) { busy = false; stroke = null; next() }
     }, null)
     if (!sent) { busy = false; stroke = null }
+  }
+
+  // Take our own buttons off the screen so they aren't black patches in the picture
+  private fun cleanShot() {
+    val mine = extras.filter { it !is DoodleView }
+    mine.forEach { it.visibility = android.view.View.INVISIBLE }
+    val h = android.os.Handler(mainLooper)
+    h.postDelayed({ screenshot() }, 200)
+    h.postDelayed({ mine.forEach { it.visibility = android.view.View.VISIBLE } }, 700)
   }
 
   private fun screenshot() {

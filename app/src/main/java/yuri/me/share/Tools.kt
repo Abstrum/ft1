@@ -14,7 +14,7 @@ fun Context.pingText() = TextView(this).apply { textSize = 11f; setTextColor(Col
 
 // A ball that tucks half into the side when idle
 class Bubble(c: Context, items: List<Pair<String, () -> Unit>>, private val pos: () -> Pair<Float, Float>,
-             private val move: (Float, Float) -> Unit, private val wide: () -> Int) : LinearLayout(c) {
+             private val move: (Float, Float) -> Unit, private val wide: () -> Int, icon: String = "\u2630") : LinearLayout(c) {
   private val menu = GridLayout(c).apply { columnCount = 2; visibility = GONE }
   private val tuck = Runnable {
     val (x, y) = pos(); val half = c.dp(26).toFloat()
@@ -23,7 +23,7 @@ class Bubble(c: Context, items: List<Pair<String, () -> Unit>>, private val pos:
   init {
     orientation = 1
     var dx = 0f; var dy = 0f; var sx = 0f; var sy = 0f; var dragged = false
-    val ball = c.pill("\u2630") {}.apply { setPadding(0, 0, 0, 0) }
+    val ball = c.pill(icon) {}.apply { setPadding(0, 0, 0, 0) }
     ball.setOnTouchListener { _, e ->
       when (e.actionMasked) {
         0 -> { wake(); removeCallbacks(tuck); val (x, y) = pos(); dx = x - e.rawX; dy = y - e.rawY; sx = e.rawX; sy = e.rawY; dragged = false }
@@ -35,7 +35,7 @@ class Bubble(c: Context, items: List<Pair<String, () -> Unit>>, private val pos:
               // keep the whole menu on screen
               val (x, y) = pos()
               val tall = c.dp(60 + 56 * ((items.size + 1) / 2))
-              move(x.coerceIn(0f, maxOf(0, wide() - c.dp(296)).toFloat()), y.coerceIn(0f, maxOf(0, c.resources.displayMetrics.heightPixels - tall).toFloat()))
+              move(x.coerceIn(0f, maxOf(0, wide() - c.dp(if (items.size > 1) 296 else 150)).toFloat()), y.coerceIn(0f, maxOf(0, c.resources.displayMetrics.heightPixels - tall).toFloat()))
             }
           }
           rest()
@@ -70,13 +70,18 @@ fun Context.realSize() = Point().also { @Suppress("DEPRECATION") getSystemServic
 // The single shared layer lives on the sharer; the controller sees it through the video
 class DoodleView(c: Context) : View(c) {
   private class Line(val color: Int, val width: Float) { val pts = ArrayList<PointF>() }
-  private val lines = ArrayList<Line>()
+  private val lines = Array(2) { ArrayList<Line>() }
+  private val visible = BooleanArray(2)
   private val current = arrayOfNulls<Line>(2)
+  // op: 0 start, 1 move, 2 clear own, 3 show own, 4 hide own
   fun apply(who: Int, op: Int, color: Int, width: Float, x: Float, y: Float) {
-    if (op == 2) { lines.clear(); current.fill(null) }
-    else {
-      if (op == 0) current[who] = Line(color, width).also { lines.add(it) }
-      current[who]?.pts?.add(PointF(x, y))
+    when (op) {
+      2 -> { lines[who].clear(); current[who] = null }
+      3, 4 -> { visible[who] = op == 3; current[who] = null }
+      else -> {
+        if (op == 0) current[who] = Line(color, width).also { lines[who].add(it) }
+        current[who]?.pts?.add(PointF(x, y))
+      }
     }
     invalidate()
   }
@@ -87,19 +92,22 @@ class DoodleView(c: Context) : View(c) {
   }
   override fun onDraw(c: Canvas) {
     val s = context.realSize(); val at = IntArray(2); getLocationOnScreen(at)
-    c.saveLayer(null, null)
-    c.translate(-at[0].toFloat(), -at[1].toFloat())
     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-    for (l in lines) {
+    for (who in 0..1) {
+      if (!visible[who]) continue
+      c.saveLayer(null, null)
+      c.translate(-at[0].toFloat(), -at[1].toFloat())
+      for (l in lines[who]) {
       val erase = l.color == 4
       p.xfermode = if (erase) PorterDuffXfermode(PorterDuff.Mode.CLEAR) else null
       p.color = if (erase) Color.BLACK else Pen.colors[l.color]
       p.strokeWidth = l.width * s.x * (if (erase) 3 else 1)
       val path = Path()
       l.pts.forEachIndexed { i, q -> if (i == 0) { path.moveTo(q.x * s.x, q.y * s.y); path.lineTo(q.x * s.x + 0.1f, q.y * s.y) } else path.lineTo(q.x * s.x, q.y * s.y) }
-      c.drawPath(path, p)
+        c.drawPath(path, p)
+      }
+      c.restore()
     }
-    c.restore()
   }
 }
 

@@ -46,6 +46,9 @@ class MainActivity : Activity() {
       bar.addView(tab, LinearLayout.LayoutParams(0, -2, 1f))
     }
     root.addView(bar)
+    // chat stays private: it shows here but is black in the shared video
+    val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
+    if (!sharing && ShareService.running) window.addFlags(secure) else window.clearFlags(secure)
     setContentView(root)
     if (sharing) sharePane() else if (ShareService.running) body.addView(Chat.panel(this), -1, -1) else controlPane()
   }
