@@ -13,6 +13,10 @@ class ViewActivity : Activity() {
   private var signal: Signal? = null
   private lateinit var video: SurfaceViewRenderer
   private var shown = false
+  private var full = true
+  private var doodling: View? = null
+  private var vw = 0
+  private var vh = 0
 
   override fun onCreate(b: Bundle?) {
     super.onCreate(b)
@@ -24,23 +28,59 @@ class ViewActivity : Activity() {
       override fun onFirstFrameRendered() { shown = true }
       override fun onFrameResolutionChanged(w: Int, h: Int, r: Int) {
         runOnUiThread {
-          val vw = if (r % 180 == 0) w else h; val vh = if (r % 180 == 0) h else w
-          val k = minOf(root.width.toFloat() / vw, root.height.toFloat() / vh)
-          video.layoutParams = FrameLayout.LayoutParams((vw * k).toInt(), (vh * k).toInt(), 17)
+          vw = if (r % 180 == 0) w else h; vh = if (r % 180 == 0) h else w; fit()
         }
       }
     })
+    root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> root.post { fit() } }
     video.setOnTouchListener { v, e ->
       val type = when (e.actionMasked) { 0 -> 0; 2 -> 1; 1, 3 -> 2; else -> -1 }
-      if (type >= 0) send(type, e.x / v.width, e.y / v.height)
+      val x = e.x / v.width; val y = e.y / v.height
+      if (type >= 0) {
+        if (doodling == null) send(type, x, y) else if (type < 2) raw(Pen.packet(type, x, y))
+      }
       true
     }
     screen = root
-    addTools(root)
     setContentView(root)
+    val pingView = pingText()
+    lateinit var bubble: Bubble
+    bubble = Bubble(this, listOf(
+      "Screenshot" to { send(6, 0f, 0f) }, "Back" to { send(3, 0f, 0f) }, "Home" to { send(4, 0f, 0f) },
+      "Recents" to { send(5, 0f, 0f) }, "Rotate screen" to { send(8, 0f, 0f) }, "Chat" to { toggleChat() },
+      "Doodle" to { toggleDoodle() }, "Full screen on/off" to { full = !full; bars() }, "End session" to { confirmEnd() }),
+      { bubble.x to bubble.y }, { x, y -> bubble.x = x; bubble.y = y }, { root.width })
+    root.addView(bubble, FrameLayout.LayoutParams(-2, -2)); bubble.y = dp(120).toFloat()
+    root.addView(pingView, FrameLayout.LayoutParams(-2, -2, 8388661).apply { setMargins(0, dp(8), dp(8), 0) })
+    fun tick() { peer?.ping { ms -> runOnUiThread { pingView.text = "$ms ms" } }; root.postDelayed({ if (!isDestroyed) tick() }, 2000) }
     connect()
+    tick()
     Toast.makeText(this, "Connecting…", 0).show()
     root.postDelayed({ if (!shown) end("Couldn't connect. Check the code or add a TURN relay.") }, 30000)
+  }
+
+  private fun fit() {
+    if (vw == 0) return
+    val k = minOf(screen.width.toFloat() / vw, screen.height.toFloat() / vh)
+    val w = (vw * k).toInt(); val h = (vh * k).toInt()
+    if (video.layoutParams.width != w || video.layoutParams.height != h) video.layoutParams = FrameLayout.LayoutParams(w, h, 17)
+  }
+  @Suppress("DEPRECATION") private fun bars() { window.decorView.systemUiVisibility = if (full) 5894 else 0 }
+  override fun onWindowFocusChanged(f: Boolean) { super.onWindowFocusChanged(f); if (f) bars() }
+
+  private fun toggleDoodle() {
+    doodling?.let { screen.removeView(it); doodling = null; return }
+    val bar = doodleBar({ raw(Pen.packet(2)) }, { toggleDoodle() })
+    screen.addView(bar, FrameLayout.LayoutParams(-1, -2, 80)); doodling = bar
+  }
+  private fun confirmEnd() {
+    android.app.AlertDialog.Builder(this).setMessage("End this session?")
+      .setPositiveButton("End session") { _, _ -> send(9, 0f, 0f); video.postDelayed({ finish() }, 200) }
+      .setNegativeButton("Stay", null).show()
+  }
+  // Full screen: back goes to the shared phone
+  @Deprecated("Deprecated in Java") override fun onBackPressed() {
+    if (chat != null) toggleChat() else if (doodling != null) toggleDoodle() else if (full) send(3, 0f, 0f) else confirmEnd()
   }
 
   private lateinit var screen: FrameLayout
@@ -93,24 +133,7 @@ class ViewActivity : Activity() {
     sig.send("hi")
   }
 
-  private fun addTools(root: FrameLayout) {
-    val menu = LinearLayout(this).apply { orientation = 1; visibility = View.GONE }
-    listOf("Screenshot" to 6, "Back" to 3, "Home" to 4, "Recents" to 5, "Rotate screen" to 8).forEach { (n, t) -> menu.addView(pill(n, 0xEE1A1018.toInt()) { send(t, 0f, 0f) }) }
-    menu.addView(pill("Chat", 0xEE1A1018.toInt()) { toggleChat() })
-    menu.addView(pill("End session") { finish() })
-    val box = LinearLayout(this).apply { orientation = 1 }
-    val bubble = pill("Tools") { menu.visibility = if (menu.visibility == View.GONE) View.VISIBLE else View.GONE }
-    var dx = 0f; var dy = 0f; var moved = false
-    bubble.setOnTouchListener { v, e ->
-      if (e.actionMasked == 0) { dx = box.x - e.rawX; dy = box.y - e.rawY; moved = false }
-      else if (e.actionMasked == 2 && (moved || Math.hypot((e.rawX + dx - box.x).toDouble(), (e.rawY + dy - box.y).toDouble()) > dp(8))) {
-        moved = true; box.x = e.rawX + dx; box.y = e.rawY + dy
-      } else if (e.actionMasked == 1 && !moved) v.performClick()
-      true
-    }
-    box.addView(bubble); box.addView(menu)
-    root.addView(box, FrameLayout.LayoutParams(-2, -2))
-  }
+  private fun raw(b: ByteBuffer) { channel?.takeIf { it.state() == DataChannel.State.OPEN }?.send(DataChannel.Buffer(b, true)) }
 
   private fun send(t: Int, x: Float, y: Float) {
     val b = ByteBuffer.allocate(9).put(t.toByte()).putFloat(x).putFloat(y); b.flip()

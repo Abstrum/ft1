@@ -31,8 +31,8 @@ object Chat {
 }
 
 fun Context.bubble(s: String) = TextView(this).apply {
-  text = s; setTextColor(-1); maxWidth = dp(220); maxLines = 3
-  setPadding(dp(14), dp(10), dp(14), dp(10))
+  text = s; setTextColor(-1); textSize = 20f; maxWidth = dp(290); maxLines = 5
+  setPadding(dp(20), dp(16), dp(20), dp(16))
   background = android.graphics.drawable.GradientDrawable().apply { setColor(RED); cornerRadius = dp(18).toFloat() }
 }
 fun View.floatAway(done: () -> Unit) = animate().translationY(-context.dp(180).toFloat()).alpha(0f).setDuration(4000).withEndAction(done).start()

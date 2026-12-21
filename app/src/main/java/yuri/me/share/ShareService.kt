@@ -23,7 +23,7 @@ class ShareService : Service() {
   private fun size(): Triple<Int, Int, Int> {
     val m = android.util.DisplayMetrics()
     @Suppress("DEPRECATION") getSystemService(WindowManager::class.java).defaultDisplay.getRealMetrics(m)
-    val k = minOf(1f, 1280f / maxOf(m.widthPixels, m.heightPixels))
+    val k = minOf(1f, 960f / maxOf(m.widthPixels, m.heightPixels))
     return Triple((m.widthPixels * k).toInt() / 2 * 2, (m.heightPixels * k).toInt() / 2 * 2, m.densityDpi)
   }
 
@@ -63,7 +63,7 @@ class ShareService : Service() {
     val factory = rtcFactory(this, egl)
     var sent = false
     fun publish() = main.post { val d = peer?.localDescription; if (!sent && d != null) { sent = true; signal?.send("o" + d.description) } }
-    val pc = factory.createPeerConnection(rtcConfig(), Obs({ publish() }, { stopSelf() }))!!
+    val pc = factory.createPeerConnection(rtcConfig(), Obs({ publish() }, { gone() }))!!
     peer = pc
     val source = factory.createVideoSource(true)
     capturer = ScreenCapturerAndroid(data, object : MediaProjection.Callback() { override fun onStop() { main.post { stopSelf() } } })
@@ -74,16 +74,20 @@ class ShareService : Service() {
     val sender = pc.addTrack(factory.createVideoTrack("screen", source))
     val params = sender.parameters
     params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
-    params.encodings.forEach { it.maxBitrateBps = 4_000_000; it.maxFramerate = 60 }
+    params.encodings.forEach { it.maxBitrateBps = 2_500_000; it.maxFramerate = 60 }
     sender.parameters = params
     val channel = pc.createDataChannel("touch", DataChannel.Init())
     channel.registerObserver(object : DataChannel.Observer {
       override fun onBufferedAmountChange(l: Long) {}
-      override fun onStateChange() { if (channel.state() == DataChannel.State.CLOSED) main.post { if (running) stopSelf() } }
+      override fun onStateChange() { if (channel.state() == DataChannel.State.CLOSED) main.post { gone() } }
       override fun onMessage(b: DataChannel.Buffer) {
         val d: ByteBuffer = b.data
         val type = d.get().toInt()
-        if (type == 7) {
+        if (type == 9) main.post { gone() }
+        else if (type == 10) {
+          val op = d.get().toInt(); val color = d.get().toInt(); val wid = d.float; val x = d.float; val y = d.float
+          main.post { if (running) ControlService.instance?.draw(op, color.coerceIn(0, 4), wid, x, y) }
+        } else if (type == 7) {
           val s = Charsets.UTF_8.decode(d).toString()
           main.post { if (running) Chat.receive(s) { ControlService.instance?.popUp(it) } }
         } else {
@@ -93,6 +97,8 @@ class ShareService : Service() {
       }
     })
     Chat.send = { channel.send(DataChannel.Buffer(chatPacket(it), true)) }
+    fun tick() { peer?.ping { ms -> main.post { ControlService.instance?.ping("$ms ms") } }; main.postDelayed({ tick() }, 2000) }
+    tick()
     signal = Signal(code)
     signal!!.listen { msg -> main.post {
       if (msg == "hi" && !offered) {
@@ -102,6 +108,15 @@ class ShareService : Service() {
         pc.setRemoteDescription(Sdp(), SessionDescription(SessionDescription.Type.ANSWER, msg.drop(1)))
       }
     } }
+  }
+
+  private fun gone() {
+    if (!running) return
+    running = false
+    android.widget.Toast.makeText(this, "Controller disconnected", android.widget.Toast.LENGTH_LONG).show()
+    getSystemService(NotificationManager::class.java).notify(2, Notification.Builder(this, "s")
+      .setSmallIcon(android.R.drawable.ic_menu_share).setContentTitle("Controller disconnected. Sharing ended.").build())
+    stopSelf()
   }
 
   // Both the kill switch and a dropped link end up here

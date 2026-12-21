@@ -15,7 +15,12 @@ class MainActivity : Activity() {
   override fun onCreate(b: Bundle?) {
     super.onCreate(b)
     if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
+    if (intent.getBooleanExtra("chat", false)) sharing = false
     show()
+  }
+  override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getBooleanExtra("chat", false)) { sharing = false; show() } }
+  @Deprecated("Deprecated in Java") override fun onBackPressed() {
+    if (!sharing) { sharing = true; show() } else if (ShareService.running) moveTaskToBack(true) else super.onBackPressed()
   }
 
   private fun show() {
@@ -56,11 +61,19 @@ class MainActivity : Activity() {
       body.addView(note("Let another phone see and control this one."))
       body.addView(pill("Start sharing") {
         if (ControlService.instance == null) {
-          Toast.makeText(this, "Turn on Yurime, then come back", 1).show()
-          startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+          accessibilityHelp()
         } else startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 1)
       })
     }
+  }
+
+  private fun accessibilityHelp() {
+    android.app.AlertDialog.Builder(this).setTitle("Turn on Yurime")
+      .setMessage("1. Go to Installed apps > Yurime. Tap it even if it looks blocked.\n\n" +
+        "2. Open Yurime's App info, tap \u22ee at the top right and choose Allow restricted settings.\n\n" +
+        "3. Go back to Accessibility > Installed apps > Yurime, turn it on and tap Allow.")
+      .setPositiveButton("Proceed") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+      .setNegativeButton("Cancel", null).show()
   }
 
   private fun controlPane() {
